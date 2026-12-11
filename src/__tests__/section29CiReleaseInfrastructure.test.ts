@@ -50,6 +50,49 @@ describe("#29 CI and Release Infrastructure", () => {
     );
   });
 
+  it("keeps Sentry maps out of the sealed release and preview packages", () => {
+    const ci = workflow(".github/workflows/ci.yml");
+    const preview = workflow(".github/workflows/deploy-preview.yml");
+    const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const packager = workflow("scripts/release-artifact.mjs");
+
+    // A dirty dist must never survive a build: the build cleans it before tsc.
+    expect(packageJson.scripts.build).toContain(
+      "node scripts/release-artifact.mjs clean dist",
+    );
+    expect(packageJson.scripts["sentry:sourcemaps"]).toBe(
+      "sentry-cli sourcemaps upload",
+    );
+
+    for (const source of [ci, preview]) {
+      // The mandated npm invocation forwards --validate dist to sentry-cli.
+      expect(source).toContain("npm run sentry:sourcemaps -- --validate dist");
+      // Both packages are sealed through the same map-boundary finalizer.
+      expect(source).toContain(
+        "node scripts/release-artifact.mjs finalize dist",
+      );
+      expect(source).toContain("sha256sum -c SHA256SUMS.txt");
+      // The finalizer removes maps and mapping links and verifies coverage.
+      expect(packager).toContain('file.endsWith(".map")');
+      expect(packager).toContain("sourceMappingURL");
+      expect(packager).toContain("covering exactly the other files");
+    }
+
+    // Upload consumes the mapped tree before the package is stripped.
+    expect(
+      ci.indexOf("npm run sentry:sourcemaps -- --validate dist"),
+    ).toBeLessThan(
+      ci.indexOf("node scripts/release-artifact.mjs finalize dist"),
+    );
+    expect(
+      preview.indexOf("npm run sentry:sourcemaps -- --validate dist"),
+    ).toBeLessThan(
+      preview.indexOf("node scripts/release-artifact.mjs finalize dist"),
+    );
+  });
+
   it("boots a real hermetic PR preview runtime instead of claiming Vercel deployed it", () => {
     const preview = workflow(".github/workflows/deploy-preview.yml");
 

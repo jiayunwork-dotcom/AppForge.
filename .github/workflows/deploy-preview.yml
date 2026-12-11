@@ -39,16 +39,31 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Generate and verify preview artifact integrity
+      - name: Upload Sentry source maps
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::warning::Sentry source-map upload is unverified: no upload credentials are configured for this preview run."
+            exit 0
+          fi
+          test -n "$SENTRY_ORG" && test -n "$SENTRY_PROJECT"
+          npm run sentry:sourcemaps -- --validate dist
+
+      - name: Strip Sentry-only maps and generate verified preview manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Same mapping boundary as the CI release artifact: maps are uploaded
+          # first, then removed together with every mapping link before the
+          # preview package and its exact-coverage SHA-256 manifest are sealed.
+          node scripts/release-artifact.mjs finalize dist
           (
             cd dist
-            find . -type f ! -name SHA256SUMS.txt -print0 \
-              | sort -z \
-              | xargs -0 sha256sum > SHA256SUMS.txt
-            test -s SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
 
@@ -56,9 +71,9 @@ jobs:
         shell: bash
         env:
           NODE_ENV: production
-          ENFORCE_ENV_VALIDATION: 'false'
-          PORT: '3200'
-          COOKIE_SECRET: 'ci-preview-runtime-only'
+          ENFORCE_ENV_VALIDATION: "false"
+          PORT: "3200"
+          COOKIE_SECRET: "ci-preview-runtime-only"
         run: |
           set -euo pipefail
           LOG=/tmp/appforge-pr-preview.log

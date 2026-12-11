@@ -307,19 +307,20 @@ jobs:
           fi
           test -n "$SENTRY_ORG" && test -n "$SENTRY_PROJECT"
           npm run sentry:sourcemaps -- --validate dist
-      - name: Generate and verify release artifact integrity manifest
+      - name: Strip Sentry-only maps and generate verified release manifest
         shell: bash
         run: |
           set -euo pipefail
+          # The Sentry upload above consumed the complete mapped tree. The
+          # shipped release package must contain no standalone maps and no
+          # sourceMappingURL/debugId links; the finalizer enforces that
+          # boundary and writes a manifest covering exactly the packaged files.
+          node scripts/release-artifact.mjs finalize dist
           (
             cd dist
-            find . -type f ! -name SHA256SUMS.txt -print0 \
-              | sort -z \
-              | xargs -0 sha256sum > SHA256SUMS.txt
-            test -s SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
-          echo "Release artifact SHA-256 manifest verified for commit $GITHUB_SHA."
+          echo "Release artifact map boundary and SHA-256 manifest verified for commit $GITHUB_SHA."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-output-${{ github.sha }}
